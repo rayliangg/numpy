@@ -1164,7 +1164,8 @@ def sort(a, axis=-1, kind=None, order=None, *, stable=None, descending=np._NoVal
     Non-nan values are sorted as before.
 
     NumPy uses `introsort <https://en.wikipedia.org/wiki/Introsort>`_
-    by default for unstable sorting.
+    by default for unstable sorting, except for long arrays of integer types
+    with a width of 16 bits or less, which may use radix sort.
 
     For stable sorting, NumPy automatically chooses the best stable sorting
     algorithm for the data type being sorted.
@@ -1177,6 +1178,8 @@ def sort(a, axis=-1, kind=None, order=None, *, stable=None, descending=np._NoVal
 
     .. [1] Radix sort is used for stable sorting of bools and narrow integer
        types (up to 16 bits). For these it performs better than Timsort.
+       Long arrays of narrow integer types may also use it for the default
+       unstable sort, where it performs better than introsort.
 
     Examples
     --------

@@ -49,6 +49,51 @@ argsort_resolve_descriptors(PyArrayMethodObject *method,
     return method->casting;
 }
 
+/*
+ * The default (unstable) sort kind only promises *a* sorted result, so long
+ * arrays of 8- and 16-bit integers, which have a radix sort, use that
+ * instead of quicksort.  The cutoffs are the lengths from which radix sort
+ * was not slower for any of the inputs tried (random, few distinct values,
+ * sorted, reversed); it has to pay for a histogram and a scratch buffer.
+ * Where the CPU has a SIMD quicksort for 16-bit elements that one is kept,
+ * since it is faster on low cardinality data.
+ *
+ * These are kept out of line so that the loops below stay small.
+ */
+template <typename Tag>
+constexpr bool default_uses_radixsort = (
+    std::is_same_v<Tag, npy::ubyte_tag> ||
+    std::is_same_v<Tag, npy::byte_tag> ||
+    std::is_same_v<Tag, npy::ushort_tag> ||
+    std::is_same_v<Tag, npy::short_tag>
+);
+
+template <typename type>
+constexpr npy_intp default_radixsort_cutoff = sizeof(type) == 1 ? 1024 : 8192;
+
+template <typename Tag, typename type>
+NPY_NOINLINE int
+default_long_sort_(type *start, npy_intp num, bool reverse)
+{
+    if constexpr (sizeof(type) > 1) {
+        bool sorted = reverse ? quicksort_dispatch<Tag, type, true>(start, num)
+                              : quicksort_dispatch<Tag, type, false>(start, num);
+        if (sorted) {
+            return 0;
+        }
+    }
+    return reverse ? radixsort<type, true>(start, num)
+                   : radixsort<type, false>(start, num);
+}
+
+template <typename Tag, typename type>
+NPY_NOINLINE int
+default_long_argsort_(type *start, npy_intp *tosort, npy_intp num, bool reverse)
+{
+    return reverse ? aradixsort<type, true>(start, tosort, num)
+                   : aradixsort<type, false>(start, tosort, num);
+}
+
 template <typename Tag, typename type>
 static int
 sort_loop_(PyArrayMethod_Context *context, char *const data[],
@@ -65,6 +110,14 @@ sort_loop_(PyArrayMethod_Context *context, char *const data[],
 
     PyArrayMethod_SortParameters *params =
             (PyArrayMethod_SortParameters *)context->parameters;
+    if constexpr (default_uses_radixsort<Tag>) {
+        if (dimensions[0] >= default_radixsort_cutoff<type> &&
+                ((int)params->flags & ~NPY_SORT_DESCENDING) == NPY_SORT_DEFAULT) {
+            return default_long_sort_<Tag, type>(
+                    (type *)data[0], dimensions[0],
+                    ((int)params->flags & NPY_SORT_DESCENDING) != 0);
+        }
+    }
     switch ((int)params->flags) {
         case NPY_SORT_DEFAULT:
             return quicksort_<Tag, type, false>((type *)data[0], dimensions[0]);
@@ -107,6 +160,14 @@ argsort_loop_(PyArrayMethod_Context *context, char *const data[],
 
     PyArrayMethod_SortParameters *params =
             (PyArrayMethod_SortParameters *)context->parameters;
+    if constexpr (default_uses_radixsort<Tag>) {
+        if (dimensions[0] >= default_radixsort_cutoff<type> &&
+                ((int)params->flags & ~NPY_SORT_DESCENDING) == NPY_SORT_DEFAULT) {
+            return default_long_argsort_<Tag, type>(
+                    (type *)data[0], (npy_intp *)data[1], dimensions[0],
+                    ((int)params->flags & NPY_SORT_DESCENDING) != 0);
+        }
+    }
     switch ((int)params->flags) {
         case NPY_SORT_DEFAULT:
             return aquicksort_<Tag, type, false>((type *)data[0], (npy_intp *)data[1],

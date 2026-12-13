@@ -2408,6 +2408,43 @@ class TestMethods:
             c.sort(kind=kind)
             assert_equal(c, a, msg)
 
+    @pytest.mark.parametrize('dtype', [np.bool, np.int8, np.uint8,
+                                       np.int16, np.uint16])
+    @pytest.mark.parametrize('size', [100, 1023, 1024, 1025,
+                                      8191, 8192, 8193, 20000])
+    @pytest.mark.parametrize('descending', [False, True])
+    @pytest.mark.parametrize('few_distinct', [False, True])
+    def test_sort_small_int_default_kind(self, dtype, size, descending,
+                                         few_distinct):
+        # The default kind may switch from quicksort to radix sort for the
+        # 8- and 16-bit integers once the array is long enough, so check
+        # sizes on both sides of each cutoff.
+        rng = np.random.default_rng(size)
+        if dtype is np.bool:
+            a = rng.integers(0, 2, size).astype(dtype)
+        else:
+            info = np.iinfo(dtype)
+            a = rng.integers(info.min, info.max, size, dtype=dtype,
+                             endpoint=True)
+            if few_distinct:
+                a = rng.choice(a[:3], size)
+        expected = np.sort(a.astype(np.int64))
+        if descending:
+            expected = expected[::-1]
+        expected = expected.astype(dtype)
+
+        assert_equal(np.sort(a, descending=descending), expected)
+        ind = np.argsort(a, descending=descending)
+        assert_equal(a[ind], expected)
+        assert_equal(np.sort(ind), np.arange(size))
+
+        # non-contiguous input and sorting along an axis
+        b = np.stack([a, a[::-1]], axis=1)
+        assert_equal(np.sort(b, axis=0, descending=descending),
+                     np.stack([expected, expected], axis=1))
+        ind = np.argsort(b[:, 1], descending=descending)
+        assert_equal(b[ind, 1], expected)
+
     @pytest.mark.parametrize('dtype', [np.float32, np.float64, np.longdouble])
     @pytest.mark.parametrize('part', ['real', 'imag'])
     def test_sort_complex(self, part, dtype):
